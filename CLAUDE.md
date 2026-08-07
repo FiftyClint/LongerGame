@@ -10,9 +10,10 @@ TheLongerGame. A private Progressive Web App for tracking Natural Penis Enlargem
 
 1. `CLAUDE.md` (this file): rules that always apply
 2. `docs/prd.md`: product truth. What and why.
-3. `docs/audit-response.md`: 26 resolved decisions. **Supersedes the spec on conflict.**
-4. `docs/spec.md`: schema, validation, component detail. How.
-5. `docs/build-plan.md`: sequencing and verification checkpoints.
+3. `docs/decisions-session-2.md`: 11 later decisions. **Supersedes everything below it.**
+4. `docs/audit-response.md`: 26 resolved decisions. **Supersedes the spec on conflict.**
+5. `docs/spec.md`: schema, validation, component detail. How.
+6. `docs/build-plan.md`: sequencing and verification checkpoints.
 
 If two documents disagree, the higher one wins. Raise the conflict. Do not resolve it silently.
 
@@ -66,9 +67,12 @@ These are not preferences. Violating one produces a correctness bug.
 4. **RLS on every user table.** Separate policies per operation with both `USING` and `WITH CHECK` where applicable. Never use the `FOR ALL` shortcut.
 5. **Measurement dates are the user's local calendar date, stored at write time, never recalculated.** A measurement logged at 11pm Central on Monday is Monday, not Tuesday UTC.
 6. **Program week counts training weeks, not calendar weeks.** Distinct calendar weeks in which at least one session was completed. A user who never trains is at week 0.
-7. **Free tier is a visibility limit, not a storage limit.** Any user may log unlimited entries. Non-Pro users see their 5 most recent. Never refuse a write. Never delete user data to enforce a tier.
+7. **Free tier is a visibility limit, not a storage limit.** Any user may log unlimited entries. Never refuse a write. Never delete user data to enforce a tier. Non-Pro users see their **first 5 entries** in history and on the chart, and the dashboard headline number always shows their **true latest** measurement even when that entry is not in the visible list.
 8. **Middleware does not cover server actions.** Any Pro-gated mutation needs an explicit subscription check inside the action itself.
 9. **Subscription status is spelled `trialing`, never `trial`.** The database CHECK constraint permits `free`, `trialing`, `active`, `past_due`, `cancelled`, `expired`. Pro access is `subscription_status IN ('trialing', 'active', 'past_due')`.
+10. **A rest day is a day not on the routine's schedule.** Streaks count consecutive scheduled training days with a completed session. Days off the schedule are skipped and can never break a streak.
+11. **`profiles.timezone` is `NOT NULL`.** Captured at signup. Never guess a timezone and never write a measurement date without one.
+12. **The age gate runs before the account is created.** Date of birth is evaluated on the server during signup, then discarded. A failed check writes a hashed email to `blocked_signups`.
 
 ## Privacy rules
 
@@ -85,7 +89,7 @@ Privacy is the top-ranked principle and it constrains everything below it, inclu
 
 ## Copy rules, all user-facing text
 
-- No em dashes.
+- No em dashes in prose, headings, or any sentence. The one exception: an em dash is the placeholder glyph for "no value" on screen, such as an empty stats card.
 - No exclamation points.
 - Direct and plain. No corporate gloss, no hype.
 - **Never claim the product treats, cures, fixes, improves, or diagnoses anything.** Legal line, not a style preference.
@@ -109,9 +113,9 @@ If a task seems to require one of these, stop and raise it.
 
 ## Blocked
 
-The neutral app name is not chosen. Use the literal token `[NEUTRAL_NAME]`.
+**The neutral app name is not chosen.** Use the literal token `[NEUTRAL_NAME]`. Do not configure `manifest.json`, the Stripe statement descriptor, or auth email sender settings until the real value is supplied.
 
-Do not configure `manifest.json`, the Stripe statement descriptor, or auth email sender settings until the real value is supplied.
+**Routine schedules are undefined.** The default scheduled days for the three preset routines, and whether a free user may change them, are both unanswered. Streaks, compliance, and the program tracker all depend on them and cannot be built until they are.
 
 ## How to work
 

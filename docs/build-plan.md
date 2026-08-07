@@ -90,18 +90,22 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 ### What gets built
 
 1. All tables from the spec: `profiles`, `measurements`, `routines`, `routine_exercises`, `workout_sessions`, `goals`, `affiliate_clicks`, `billing_events`.
-2. Indexes, the `updated_at` trigger, and the automatic profile-creation trigger.
-3. RLS enabled on every user table, with separate policies per operation. No `FOR ALL`.
-4. The preset-routine read policy for ownerless rows.
-5. Middleware protecting every authenticated route, checking both the session and `age_verified_at`.
-6. Age gate: date of birth entered, evaluated on the server, result stored, **date of birth discarded**.
-7. Server-side measurement validation with Zod: range 0.1 to 50 cm, notes stripped of HTML and capped at 500 characters.
+2. Two additions from `docs/decisions-session-2.md`: `blocked_signups` for refused age checks, and `rate_limits` for the counters in Phase 8.
+3. `profiles.timezone` is **`NOT NULL`**, and `routines.scheduled_days` is added for the training schedule.
+4. Indexes, the `updated_at` trigger, and the automatic profile-creation trigger.
+5. RLS enabled on every user table, with separate policies per operation. No `FOR ALL`.
+6. The preset-routine read policy for ownerless rows.
+7. Middleware protecting every authenticated route, checking both the session and `age_verified_at`.
+8. **The age gate moves into signup.** Date of birth and timezone are collected on the signup form. The server evaluates age **before creating the account**. Under 18 means no account, no profile, and a hashed email written to `blocked_signups`. **The date of birth is discarded either way.**
+9. Server-side measurement validation with Zod: range 0.1 to 50 cm, notes stripped of HTML and capped at 500 characters.
 
 ### Stop here and check
 
-- Sign up as a brand new user. Confirm the age gate appears before anything else.
-- Enter a date of birth under 18. Confirm you are refused and cannot retry by refreshing.
-- In Supabase, confirm no date of birth is stored anywhere. Only `age_verified_at`.
+- Try to sign up with a date of birth under 18. Confirm you are refused.
+- In Supabase, confirm **no account and no profile row** were created for that attempt.
+- Try that same email address again. Confirm you are refused a second time.
+- Try a different email address with the same under-18 date. Confirm you are refused, and understand that this is a fresh block rather than the same one.
+- Sign up successfully. In Supabase, confirm the profile has `age_verified_at` set and a real `timezone`, and that **no date of birth appears in any table**.
 - Paste `/dashboard` into the address bar while signed out. Confirm you are sent to sign-in, not shown the page.
 - **Run the two-account test.**
 
@@ -109,8 +113,10 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 
 - **RLS policies written but RLS never enabled on the table.** The policies sit there doing nothing and every user can read every other user's measurements. This looks completely normal until there are two users. It is the single most damaging bug available in this app. *Check: in Supabase, confirm every table shows RLS as enabled, and run the two-account test.*
 - **RLS enabled but a SELECT policy missing.** Queries return empty rather than erroring, so the app shows "No measurements yet" and looks like a working empty state. *Check: log a measurement, then confirm it appears. If a screen is empty when it should not be, suspect a missing policy before suspecting the query.*
-- **The under-18 path still leaves an account behind.** The profile row is created by a database trigger the moment the account is created, which happens before the age question is ever asked. "Do not create a profile" cannot happen as the spec describes it. *This is an open question in the report; the behaviour must be decided before this step.*
-- **"No retry in the same session" is not actually enforced.** We deliberately discard the date of birth, so we have no record that anyone failed. A refresh may hand them another attempt. *Check: fail the gate, refresh, and see what happens.*
+- **The age check running after the account is created.** If the order slips back to the spec's original sequence, an under-18 attempt leaves a real account and profile behind. *Check: fail the gate, then look for an account in Supabase Auth. There must not be one.*
+- **The block being recorded but never checked.** The table fills up and nothing reads it, so every refused user simply tries again. Nothing looks wrong. *Check: refuse an email, then attempt that exact email again.*
+- **A timezone default sneaking in.** If the column gets a default of UTC to satisfy `NOT NULL`, a failed capture writes measurements against the wrong day silently, which is the exact failure the `NOT NULL` exists to prevent. *Check: the column has no default. A signup with no timezone must fail loudly.*
+- **The date of birth surviving somewhere.** Logs, an error message, Supabase auth metadata, or a form field echoed back. *Check: search the codebase and the auth user record for it after a successful signup.*
 - **Validation exists on the form but not on the server.** The screen rejects a bad value, so it looks enforced. A direct API call still writes it. *Check: this needs a test, not a click.*
 
 **Commit.** Working state: a secured, empty database.
@@ -124,12 +130,13 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 
 ### What gets built
 
-1. The five-step onboarding flow, with step 5 setting `active_program_level` and `program_start_date`.
+1. The five-step onboarding flow, with step 5 setting `active_program_level` and `program_start_date`. **Step 4, setting a goal, shows the Pro upsell to free users** with an obvious skip.
 2. The measurement log form: two primary fields, five secondary behind "Show more", tooltips, unit labels.
 3. Unit conversion on write, in one place only.
 4. Same-day detection: an existing entry loads its values and switches to edit mode, per PRD Decision 1.
 5. Measurement history, newest first, with per-entry deltas, date filtering, edit and delete.
-6. The 5-most-recent visibility rule for non-Pro users. **Visibility only. Writes are never refused.**
+6. The visibility rule for non-Pro users: they see their **first 5 entries**, oldest first, in history and on the chart. **Visibility only. Writes are never refused.**
+7. The dashboard headline number always reads the **true latest** measurement, even when that entry is outside the visible 5. Build the read helpers as two distinct things now, so Phase 4 cannot confuse them.
 
 ### Stop here and check
 
@@ -139,7 +146,7 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 - Switch back to imperial. Confirm you get your original numbers back exactly, not 6.49 where you typed 6.5.
 - Log again on the same day. Confirm it says you are editing today's entry and prefills, rather than showing an error.
 - **Near midnight, log a measurement.** Confirm it records today's date, not tomorrow's. This is the one check nobody remembers to do.
-- Log more than five entries. Confirm all of them save, and that only the five most recent are visible.
+- Log more than five entries. Confirm all of them save, that the history list shows the **five oldest**, and that the dashboard headline still moves to your newest number.
 
 ### What could break silently
 
@@ -180,7 +187,7 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 ### What could break silently
 
 - **Every number in this phase is plausible when wrong.** A rolling average over the wrong window, or a 30-day change anchored to the wrong entry, produces a number that looks entirely reasonable. Nobody will ever notice by looking. *Check: these need unit tests with fixed input data. This is the phase where tests stop being optional.*
-- **Averages computed over the entries that are visible rather than all entries.** Correct for Pro users, wrong for free users, and wrong in a way that follows the paywall. *Check: as a free user with twenty entries, confirm "change since first measurement" still uses the true first entry.*
+- **Averages computed over the entries that are visible rather than all entries.** Correct for Pro users, wrong for free users, and wrong in a way that follows the paywall. This is the likeliest bug in the whole build, because the free tier now deliberately shows one set of entries while computing from another. *Check: as a free user with twenty entries, confirm "change since first measurement" runs from the true first to the true latest, not from entry 1 to entry 5.*
 - **Interpolation sneaking in.** The audit response forbids it: an interpolated value is a number invented about a user's body. If no entry exists on or before the anchor date, the figure does not display. *Check: leave a deliberate gap and confirm the figure disappears rather than estimating.*
 - **Program week counting calendar weeks.** Looks perfect for a user who trains every week. Wrong for anyone who takes a break, which is the case the rule exists for. *Check: a user with no sessions must read week 0, not week 12.*
 - **Streak computed in UTC rather than the user's timezone.** Streaks break at the wrong hour for anyone not on UTC. *Check: complete a session late at night and confirm the streak holds the next day.*
@@ -204,7 +211,18 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 5. Workout timer: countdown ring, rep counter, rest timers, session summary.
 6. **Incremental sync: the session saves to the server after each completed exercise**, per audit item 5. Not buffered to the end.
 7. Screen wake lock during a session, on by default. Audio cue off by default. Vibration option.
-8. Timezone-correct streak calculation.
+8. **Routine schedules.** Each routine carries the weekdays it is meant to be performed on. Presets ship with defaults. A rest day is any day not on the schedule.
+9. **Timezone-correct streak calculation, built on the schedule:** consecutive scheduled training days with a completed session. Days off the schedule are skipped and can never break a streak.
+10. Compliance becomes sessions completed divided by scheduled days that week, replacing the spec's target-range guess.
+
+### Blocked before this phase starts
+
+The schedule is new scope that no document covered before now. Two answers are needed and neither is mine to give:
+
+- The default scheduled days for each of the three preset routines.
+- Whether a free user may change a preset's days, or whether that requires duplicating it into a custom routine, which is Pro.
+
+Items 8, 9 and 10 above cannot start without them. Everything else in this phase can.
 
 ### Stop here and check
 
@@ -213,6 +231,8 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 - Start a workout. **Lock your phone for two minutes mid-session.** Unlock. Confirm the timer is still correct and did not drift or stop.
 - Start a workout, complete two exercises, then force-close the app. Reopen. Confirm those two exercises were saved.
 - Complete a full session and confirm the streak increases.
+- **Skip a day that is not on the schedule. Confirm the streak holds.** This is the whole point of the schedule and the one thing to check by hand.
+- Skip a day that **is** on the schedule. Confirm the streak breaks.
 - As a free user, confirm you can follow presets but cannot create a custom routine.
 
 ### What could break silently
@@ -223,6 +243,8 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 - **Wake lock not released.** The user's screen stays on until the battery dies, long after the workout ended. *Check: end a session and confirm the screen dims normally.*
 - **Wake lock behaves differently on iPhone.** iOS is a first-class target and cannot be assumed to match. *Check: test on a real iPhone, not a simulator.*
 - **Incremental sync silently failing on a weak connection.** The user finishes a session believing it saved. This is the failure the PRD calls the worst one available. *Check: turn on airplane mode mid-session and confirm the app tells the truth about what was saved.*
+- **The streak ignoring the schedule and counting plain consecutive days.** It will look correct for anyone training daily and quietly punish everyone following the rest-day guidance on the safety page. *Check: the two schedule checks above. They need unit tests with fixed dates as well, because this only reproduces across a week.*
+- **A user changing their schedule and their past streak silently recalculating.** Yesterday's streak of 12 becomes 4 because the new days do not match old sessions. *Check: change a routine's days and confirm what happens to the displayed streak. Decide deliberately rather than discovering it.*
 
 **Commit.** Working state: the full free-tier product.
 
@@ -326,7 +348,7 @@ Use Stripe test mode and card `4242 4242 4242 4242` throughout.
 5. Landing page.
 6. Legal pages.
 7. Remaining empty states.
-8. Rate limiting.
+8. **Rate limiting, counted in the database rather than in memory.** 5 checkout sessions per user per hour, 20 measurement writes per user per hour. No IP limit on the Stripe webhook, because signature verification is the real protection there and an IP limit risks dropping genuine Stripe retries.
 9. A seed script generating roughly 200 measurements, for the performance test.
 10. Performance pass against the agreed target.
 
@@ -343,7 +365,7 @@ Use Stripe test mode and card `4242 4242 4242 4242` throughout.
 - **The service worker caching an authenticated page and serving it to a different account on the same device.** One user sees another user's measurements. This is the worst privacy failure the app can produce and it is invisible in single-account testing. *Check: sign in as user A, sign out, sign in as user B on the same device, and confirm nothing of A's remains.*
 - **The real product name reaching the manifest.** It is baked in at install time and cannot be changed afterward by any setting in the app. *Check: read the installed icon label on a real phone.*
 - **Offline copy that promises a save that will not happen.** Explicitly forbidden by the copy rules. *Check: read the exact string.*
-- **In-memory rate limiting on Vercel.** Each serverless instance has its own memory and instances are created and destroyed constantly, so a limit of 100 becomes 100 per instance. The spec's suggestion does not work on this hosting. *This is an open question in the report.*
+- **In-memory rate limiting on Vercel.** Each serverless instance has its own memory and instances are created and destroyed constantly, so a limit of 100 becomes 100 per instance with no real ceiling. The spec's suggestion does not work on this hosting, which is why the counters live in the database. *Check: the limiter reads and writes `rate_limits`, and no counter is held in a module-level variable.*
 - **A performance number measured on a warm cache.** Passes every time and means nothing. *Check: cold cache, throttled, seeded account.*
 
 **Commit.** Working state: launch candidate.
@@ -369,16 +391,28 @@ Not code. These gate the launch and several have long lead times.
 
 ## Open questions blocking specific phases
 
+All items from the session 2 report are resolved in `docs/decisions-session-2.md`. Three things remain open.
+
 | Phase | Blocked on |
 |---|---|
-| 2 | What happens to the under-18 account, given the profile row already exists |
-| 2 | How "no retry in the same session" is enforced when we store nothing |
-| 4 | Whether free-tier insights compute from all entries or only visible ones |
-| 4 | Which glyph represents "no value" now that em dashes are banned |
-| 6 | Confirmation that `trialing` is correct and the spec's `trial` is the typo |
-| 6 | Approval for the early `hasProAccess()` helper |
-| 7 | Whether goals are free or Pro |
+| 5 | Default scheduled days for the three preset routines |
+| 5 | Whether a free user may change a preset's scheduled days |
 | 8 | The neutral app name |
-| 8 | Replacement for in-memory rate limiting on Vercel |
 
-Details for each are in the session report.
+The two schedule questions block only the streak, compliance, and the program tracker. Everything else in Phase 5 can proceed without them.
+
+## Corrections owed to the spec
+
+`docs/spec.md` was written before the two rounds of decisions and is now wrong in several places. It sits low in the precedence order, so this is not urgent, but each of these will mislead somebody reading it directly.
+
+- The subscription status table says `trial`. It is `trialing`.
+- The pricing section lists the workout timer as Pro. It is free.
+- The pricing section lists CSV export as Pro. It is available on every tier.
+- The free tier is described as 5 stored entries. It is unlimited storage with the first 5 visible.
+- The age gate is described as running after first sign-in. It runs during signup.
+- `profiles.timezone` is shown as nullable. It is `NOT NULL`.
+- Feature 4 describes a workout session saved once at completion. It syncs after every exercise.
+- The Advanced preset is titled "Weeks 20+". It is weeks 21+.
+- The rate limiting section recommends an in-memory counter, which does not work on Vercel.
+- The gear guide copy contains a warning emoji, against the no-emoji rule.
+- The landing page FAQ overstates the encryption guarantee.
