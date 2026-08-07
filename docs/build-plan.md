@@ -90,7 +90,7 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 ### What gets built
 
 1. All tables from the spec: `profiles`, `measurements`, `routines`, `routine_exercises`, `workout_sessions`, `goals`, `affiliate_clicks`, `billing_events`.
-2. Two additions from `docs/decisions-session-2.md`: `blocked_signups` for refused age checks, and `rate_limits` for the counters in Phase 8.
+2. Three additions from `docs/decisions-session-2.md`: `blocked_signups` for refused age checks, `rate_limits` for the counters in Phase 8, and `user_routine_schedules` for per-user schedule overrides.
 3. `profiles.timezone` is **`NOT NULL`**, and `routines.scheduled_days` is added for the training schedule.
 4. Indexes, the `updated_at` trigger, and the automatic profile-creation trigger.
 5. RLS enabled on every user table, with separate policies per operation. No `FOR ALL`.
@@ -211,18 +211,11 @@ shadcn/ui is not initialised. It downloads from `ui.shadcn.com`, which the build
 5. Workout timer: countdown ring, rep counter, rest timers, session summary.
 6. **Incremental sync: the session saves to the server after each completed exercise**, per audit item 5. Not buffered to the end.
 7. Screen wake lock during a session, on by default. Audio cue off by default. Vibration option.
-8. **Routine schedules.** Each routine carries the weekdays it is meant to be performed on. Presets ship with defaults. A rest day is any day not on the schedule.
-9. **Timezone-correct streak calculation, built on the schedule:** consecutive scheduled training days with a completed session. Days off the schedule are skipped and can never break a streak.
-10. Compliance becomes sessions completed divided by scheduled days that week, replacing the spec's target-range guess.
-
-### Blocked before this phase starts
-
-The schedule is new scope that no document covered before now. Two answers are needed and neither is mine to give:
-
-- The default scheduled days for each of the three preset routines.
-- Whether a free user may change a preset's days, or whether that requires duplicating it into a custom routine, which is Pro.
-
-Items 8, 9 and 10 above cannot start without them. Everything else in this phase can.
+8. **Routine schedules.** Each routine carries the weekdays it runs on. Presets ship with fixed defaults: Beginner Mon/Wed/Fri, Intermediate Mon/Tue/Thu/Fri, Advanced Mon/Tue/Thu/Fri/Sat. A rest day is any day not on the schedule.
+9. **Pro users can adjust their schedule**, stored in `user_routine_schedules` as a per-user override. **Never write a user's change to a shared preset row.** Free users get the defaults as shipped.
+10. **Timezone-correct streak calculation, built on the schedule:** consecutive scheduled training days with a completed session. Days off the schedule are skipped and can never break a streak.
+11. **Changing a schedule restarts the streak from that date.** History is never re-evaluated against the new days. The save screen says so before the user confirms.
+12. Compliance becomes sessions completed divided by scheduled days that week, replacing the spec's target-range guess.
 
 ### Stop here and check
 
@@ -233,7 +226,9 @@ Items 8, 9 and 10 above cannot start without them. Everything else in this phase
 - Complete a full session and confirm the streak increases.
 - **Skip a day that is not on the schedule. Confirm the streak holds.** This is the whole point of the schedule and the one thing to check by hand.
 - Skip a day that **is** on the schedule. Confirm the streak breaks.
-- As a free user, confirm you can follow presets but cannot create a custom routine.
+- As a free user, confirm you can follow presets but cannot create a custom routine or change the schedule.
+- **As a Pro user, change your scheduled days. Then sign in as a different account and confirm that account's preset still shows the original days.** This is the check that catches one user's edit leaking to everyone.
+- Confirm the app warns you that your streak restarts before you save a schedule change, and that it does restart rather than collapsing.
 
 ### What could break silently
 
@@ -244,7 +239,8 @@ Items 8, 9 and 10 above cannot start without them. Everything else in this phase
 - **Wake lock behaves differently on iPhone.** iOS is a first-class target and cannot be assumed to match. *Check: test on a real iPhone, not a simulator.*
 - **Incremental sync silently failing on a weak connection.** The user finishes a session believing it saved. This is the failure the PRD calls the worst one available. *Check: turn on airplane mode mid-session and confirm the app tells the truth about what was saved.*
 - **The streak ignoring the schedule and counting plain consecutive days.** It will look correct for anyone training daily and quietly punish everyone following the rest-day guidance on the safety page. *Check: the two schedule checks above. They need unit tests with fixed dates as well, because this only reproduces across a week.*
-- **A user changing their schedule and their past streak silently recalculating.** Yesterday's streak of 12 becomes 4 because the new days do not match old sessions. *Check: change a routine's days and confirm what happens to the displayed streak. Decide deliberately rather than discovering it.*
+- **A schedule change rewriting history.** If the streak is evaluated across all past days using the new schedule, adding a training day retroactively fills the past with missed sessions and a long streak collapses for no reason the user can see. The rule is that counting starts at the change date. *Check: build a streak, add a day to the schedule, and confirm the streak restarts rather than collapsing to a smaller number.*
+- **A per-user schedule override written to the shared preset row.** Preset routines have no owner and every account reads the same record, so one Pro user's edit silently changes the schedule for every user in the system. It looks completely correct while testing with one account. *Check: the two-account schedule test above. Also confirm no update policy exists on routines for rows where `user_id IS NULL`.*
 
 **Commit.** Working state: the full free-tier product.
 
@@ -391,15 +387,13 @@ Not code. These gate the launch and several have long lead times.
 
 ## Open questions blocking specific phases
 
-All items from the session 2 report are resolved in `docs/decisions-session-2.md`. Three things remain open.
+All items from the session 2 report are resolved in `docs/decisions-session-2.md`. One thing remains open.
 
 | Phase | Blocked on |
 |---|---|
-| 5 | Default scheduled days for the three preset routines |
-| 5 | Whether a free user may change a preset's scheduled days |
 | 8 | The neutral app name |
 
-The two schedule questions block only the streak, compliance, and the program tracker. Everything else in Phase 5 can proceed without them.
+Nothing blocks Phases 1 through 7.
 
 ## Corrections owed to the spec
 

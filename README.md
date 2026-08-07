@@ -52,9 +52,7 @@ Reasons for each choice are in `CLAUDE.md`.
 
 It goes on the PWA manifest, the browser tab title, the Stripe statement descriptor, the email from-name, and the sending domain. "TheLongerGame" appears only inside the app after sign-in.
 
-Manifest configuration, Stripe descriptor setup, and auth email configuration are blocked until it is supplied.
-
-**Routine schedules are undefined.** Streaks now depend on knowing which days a routine is meant to be performed on. The default days for the three preset routines, and whether free users may change them, are both unanswered. See `docs/decisions-session-2.md` section H.
+Manifest configuration, Stripe descriptor setup, and auth email configuration are blocked until it is supplied. It is the only open blocker.
 
 **shadcn/ui is not yet initialised.** It downloads components from `ui.shadcn.com`, which was unreachable from the environment this repo was scaffolded in. Run this once from a normal internet connection:
 

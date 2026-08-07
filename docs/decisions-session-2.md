@@ -143,21 +143,43 @@ routines.scheduled_days   -- e.g. {mon, wed, fri}
 
 This delivers exactly what Clint asked for. Rest days do not count against you, because the app finally knows which days they are.
 
-### What Clint still needs to supply
+### Preset defaults, confirmed by Clint
 
-**1. The default schedule for each preset routine.** This is training programming and it is his call, not mine. The spec's existing targets suggest, but do not confirm:
-
-| Preset | Spec target | Suggested default | Days |
+| Preset | Spec target | Scheduled days | Count |
 |---|---|---|---|
 | Beginner | 3 to 4 per week | Mon, Wed, Fri | 3 |
 | Intermediate | 4 to 5 per week | Mon, Tue, Thu, Fri | 4 |
 | Advanced | 4 to 6 per week | Mon, Tue, Thu, Fri, Sat | 5 |
 
-**2. Can a free user change the schedule?** Custom routines are Pro, and presets are read-only. Three options: presets ship with fixed days and only Pro users get to change them by duplicating a preset into a custom routine, or every user can adjust the days on a preset without it counting as a custom routine, or schedule editing is Pro across the board.
+Each sits inside the spec's existing target range, so the schedule replaces the range without contradicting it.
 
-Claude's recommendation is the first. It requires no new gating logic, since duplicating a preset into an editable copy is already a Pro path in the spec.
+### Adjusting the schedule is a Pro feature
 
-**Nothing is built until both are answered.** Until then the streak cannot be implemented, so it is sequenced accordingly in the build plan.
+**Decided: Pro users can change the scheduled days. Free users use the preset defaults as shipped.**
+
+**The adjustment is stored per user and never written to the preset row.** Preset routines are a single shared record with no owner, used by every account. Editing one in place would change the schedule for every user in the system. A separate table holds the personal override:
+
+```
+user_routine_schedules (
+  user_id, routine_id, scheduled_days, changed_at
+)
+```
+
+The schedule the app actually uses is the user's override if one exists, otherwise the routine's own days. Presets stay pristine for everyone else.
+
+**Rejected alternative:** silently duplicating the preset into a custom routine when a Pro user changes the days. It reuses the existing duplicate path, but it clutters the routine list with near-identical copies and breaks the link between a preset and the program level it represents. Adjusting a schedule should not fork a routine.
+
+**On lapse:** the override survives, read-only, under the existing rule that anything a user created is their data. A lapsed user keeps training on their adjusted schedule. They cannot change it again without Pro.
+
+### Changing a schedule does not rewrite history
+
+**Decided: the streak restarts from the date the schedule changed. It is never recalculated backwards.**
+
+Streaks are computed on read, per hard rule 3, so without this rule a user who adds a training day would find their past weeks suddenly contain missed days, and a 40 day streak would collapse to 3 the moment they touched the setting. That is a bad surprise caused by nothing the user did wrong.
+
+Counting only from `changed_at` avoids it, needs no stored streak, and requires no history of past schedules. The user is told plainly at the point of saving that their streak starts again from today.
+
+**Claude's decision, flagged for veto.** The alternative is to keep a full history of schedule changes and evaluate each past day against whichever schedule was in force at the time. It is more truthful and materially more work, and it is not worth it at this scale.
 
 ---
 
@@ -210,9 +232,6 @@ Users can still change it later in Settings. Historical entries keep the date th
 
 ## Open
 
-1. Default scheduled days for each of the three preset routines.
-2. Whether a free user can change a preset's scheduled days.
+The neutral app name, carried over from audit item 22. Nothing else.
 
-Both block the streak, compliance, and the program tracker. Nothing else is waiting on them.
-
-The neutral app name remains blocked from audit item 22.
+The landing page FAQ rewrite in section K is drafted and waiting on Clint's sign-off, but it does not block any build work.

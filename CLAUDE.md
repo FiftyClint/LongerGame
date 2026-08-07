@@ -70,7 +70,7 @@ These are not preferences. Violating one produces a correctness bug.
 7. **Free tier is a visibility limit, not a storage limit.** Any user may log unlimited entries. Never refuse a write. Never delete user data to enforce a tier. Non-Pro users see their **first 5 entries** in history and on the chart, and the dashboard headline number always shows their **true latest** measurement even when that entry is not in the visible list.
 8. **Middleware does not cover server actions.** Any Pro-gated mutation needs an explicit subscription check inside the action itself.
 9. **Subscription status is spelled `trialing`, never `trial`.** The database CHECK constraint permits `free`, `trialing`, `active`, `past_due`, `cancelled`, `expired`. Pro access is `subscription_status IN ('trialing', 'active', 'past_due')`.
-10. **A rest day is a day not on the routine's schedule.** Streaks count consecutive scheduled training days with a completed session. Days off the schedule are skipped and can never break a streak.
+10. **A rest day is a day not on the routine's schedule.** Streaks count consecutive scheduled training days with a completed session. Days off the schedule are skipped and can never break a streak. Pro users may adjust their schedule, stored per user in `user_routine_schedules`. **Never write a user's schedule onto a shared preset row**, which every account reads. Changing a schedule restarts the streak from that date and never re-evaluates history.
 11. **`profiles.timezone` is `NOT NULL`.** Captured at signup. Never guess a timezone and never write a measurement date without one.
 12. **The age gate runs before the account is created.** Date of birth is evaluated on the server during signup, then discarded. A failed check writes a hashed email to `blocked_signups`.
 
@@ -115,7 +115,7 @@ If a task seems to require one of these, stop and raise it.
 
 **The neutral app name is not chosen.** Use the literal token `[NEUTRAL_NAME]`. Do not configure `manifest.json`, the Stripe statement descriptor, or auth email sender settings until the real value is supplied.
 
-**Routine schedules are undefined.** The default scheduled days for the three preset routines, and whether a free user may change them, are both unanswered. Streaks, compliance, and the program tracker all depend on them and cannot be built until they are.
+This is the only blocker. Everything else is decided.
 
 ## How to work
 
